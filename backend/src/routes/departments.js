@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { Department } from '../models/Department.js';
 import { AppError } from '../utils/AppError.js';
+import { requireLogin, requireRole } from '../middleware/auth.js';
+import { ROLES } from '../config/constants.js';
 
 const router = Router();
 
@@ -28,7 +30,7 @@ router.get('/:id', async (req, res) => {
     res.json(department);
 });
 
-router.post('/', async (req, res) => {
+router.post('/', requireLogin, requireRole(ROLES.ADMIN), async (req, res) => {
     const data = createSchema.parse(req.body);
     const department = await Department.create(data);
     res.status(201).json(department);

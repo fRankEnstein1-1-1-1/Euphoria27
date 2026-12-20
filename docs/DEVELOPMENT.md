@@ -207,3 +207,219 @@ Step 5: password verification, JWT in an HttpOnly cookie, `GET /auth/me`, `POST 
 
 
 iam adding my .env .It contains my personal credentials . 
+
+Euphoria backend: development notes
+
+Last updated: 21 Dec 2026. Backend only (Node.js, Express 5, MongoDB, plain JavaScript with ES modules). No code comments, to keep the style consistent.
+
+Status
+
+
+Step	What	State
+1
+	Project setup, /health route	Done and tested
+2
+	MongoDB Atlas connection	Done and tested
+3
+	Error handler, Department model and routes	Done and tested
+4
+	User model, Google token check, createUser script	Done and tested
+5
+	Password step, session cookie, /auth/me, logout, login rate limit, role middleware	Done and tested
+6a
+	Event and Team models, team registration routes, race-safe capacity check	Done and tested
+6b
+	Events routes (create, list, edit, status, delete)	Assigned to Tushita, see her task doc
+7+
+	Matches, scoring, points ledger, leaderboard, notifications, admin tools	Not started
+
+StatusExport to Sheets
+
+Requirements
+
+• Node.js 20 or newer (node -v)
+• A MongoDB Atlas cluster (transactions need Atlas or a replica set, a plain local MongoDB will not work)
+• A Google OAuth Client ID (Google Cloud Console, Credentials, Web application, with http://localhost:4000 as an authorized JavaScript origin)
+
+First run
+
+bash
+npm install
+Use code with caution.
+Create a .env file in the project root (never commit it):
+NODE_ENV=development
+PORT=4000
+CLIENT_ORIGIN=http://localhost:3000
+MONGODB_URI=mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/euphoria?retryWrites=true&w=majority
+GOOGLE_CLIENT_ID=YOUR_CLIENT_ID.apps.googleusercontent.com
+JWT_SECRET=A_RANDOM_STRING_OF_AT_LEAST_32_CHARACTERS
+COOKIE_SAME_SITE=lax
+Generate a secret with node -p "require('crypto').randomBytes(48).toString('hex')". Special characters in the database password must be URL-encoded (@ becomes %40). Each developer should use their own database name at the end of the URI (for example /euphoria_tushita) so test data does not mix.
+bash
+npm run dev
+Use code with caution.
+Expected output:
+MongoDB connected
+Euphoria API running on http://localhost:4000
+npm run dev restarts when code changes, but not when .env changes. Restart it by hand after editing .env. The server refuses to start if JWT_SECRET is missing or shorter than 32 characters.
+
+Project structure
+
+src/
+  app.js                    builds the Express app
+  server.js                 checks JWT_SECRET, connects to the database, starts listening
+  config/
+    db.js                   connectDb(), dbState()
+    constants.js            ROLES, ROLE_LIST, PRIVILEGED_ROLES, EVENT_STATUS, EVENT_STATUS_LIST, SCORE_MODES, SCORE_MODE_LIST
+  middleware/
+    errorHandler.js         notFound, errorHandler
+    auth.js                 requireLogin, requireRole
+    rateLimiters.js         passwordLimiter
+  models/
+    plugins/cleanJson.js    _id becomes id, hides __v and passwordHash
+    Department.js
+    User.js
+    Event.js
+    Team.js
+  routes/
+    index.js                mounts everything under /api/v1
+    health.js
+    departments.js
+    auth.js
+    teams.js                mounted at /events/:eventId/teams
+    devGoogleTest.js        development only, remove before deploy
+  services/
+    teamService.js          registerTeam(), removeTeam()
+  utils/
+    AppError.js
+    googleAuth.js           verifyGoogleToken()
+    session.js              issueSession(), clearSession(), COOKIE_NAME
+scripts/
+  createUser.js             creates admin, scorer or captain accounts
+  createTestEvent.js        creates an event for testing
+  raceTest.js               proves two teams cannot take the same last slot
+
+Conventions (the frontend team can rely on these)
+
+• Base path: /api/v1. /health is also available without the prefix.
+• Field names are camelCase. IDs are strings exposed as id.
+• Dates are ISO 8601 strings in UTC.
+• Successful responses return the data directly, with no wrapper.
+• The login cookie is euphoria_token, HttpOnly, valid for 8 hours. The frontend never reads it. It only needs to send requests with credentials included.
+• Every error has this shape:
+json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request data",
+    "details": [{ "path": "name", "message": "Required" }]
+  }
+}
+Use code with caution.
+details appears only when there is something to list.
+
+Status	When	Codes in use
+400
+	Bad input	VALIDATION_ERROR, INVALID_ID, INVALID_JSON, DEPARTMENT_REQUIRED, PASSWORD_NOT_REQUIRED
+401
+	Not signed in or bad credentials	INVALID_GOOGLE_TOKEN, NOT_LOGGED_IN, SESSION_EXPIRED, PASSWORD_REQUIRED, INVALID_PASSWORD
+403
+	Signed in but not allowed	FORBIDDEN, EMAIL_NOT_VERIFIED, ACCOUNT_MISMATCH, ACCOUNT_DISABLED
+404
+	Not found	NOT_FOUND, DEPARTMENT_NOT_FOUND, EVENT_NOT_FOUND, TEAM_NOT_FOUND
+409
+	Conflict	DUPLICATE_ENTRY, ALREADY_REGISTERED, REGISTRATION_CLOSED, EVENT_FULL
+413
+	Body too large	PAYLOAD_TOO_LARGE
+429
+	Too many password attempts	TOO_MANY_ATTEMPTS
+500
+	Server bug	INTERNAL_ERROR
+
+Conventions (the frontend team can rely on these)Export to Sheets
+
+Roles
+
+
+Role	What they can do
+admin
+	Everything: manage departments, events, teams, matches, scores and accounts
+captain
+	Register, edit and remove their own department's team, only while the event is open
+scorer
+	Enter scores for matches assigned to them (not built yet)
+viewer
+	Read only
+
+RolesExport to Sheets
+The role always comes from the database. The client can never choose it. Anyone who signs in with Google for the first time becomes a viewer. Admin, scorer and captain accounts are created in advance with scripts/createUser.js using the exact Google email the person will sign in with. Those three roles must also enter the password we gave them. A captain must have a department.
+
+Sign-in flow
+
+1. The browser gets a Google ID token (Google Identity Services button). There is one sign-in screen and no role toggle.
+2. POST /api/v1/auth/google verifies the token on the server (issued for our Client ID, email verified).
+3. Known Google ID: that user. Known email with no Google ID (a pre-created account): link the Google ID. Unknown email: create a viewer.
+4. Viewer: the cookie is set immediately and the response is { user, requiresPassword: false }.
+5. Admin, scorer or captain: the response is { user: null, requiresPassword: true } and no cookie is set. The frontend shows a password field and calls POST /api/v1/auth/password with the same idToken and the password. Only a correct password sets the cookie.
+6. GET /api/v1/auth/me returns the current user. The frontend uses user.role to decide which controls to show.
+Google ID tokens last about an hour. If the user takes longer on the password screen, they get INVALID_GOOGLE_TOKEN and sign in with Google again.
+Every protected request reloads the user from the database, so a disabled account or a changed role takes effect immediately. A session issued before a promotion cannot skip the password, because the cookie records whether the password step was passed.
+
+Endpoints built so far
+
+
+Method and path	Who	Body	Success	Notes
+GET /health
+	Anyone	none	{ status, db, uptimeSeconds }	db is connected or disconnected
+POST /api/v1/auth/google
+	Anyone	{ idToken }	{ user, requiresPassword }	Sets the cookie for viewers only
+POST /api/v1/auth/password
+	Anyone	{ idToken, password }	{ user }	Sets the cookie. 10 failed attempts per 15 minutes per IP, then 429
+GET /api/v1/auth/me
+	Signed in	none	{ user }	401 if not signed in
+POST /api/v1/auth/logout
+	Anyone	none	204	Clears the cookie
+GET /api/v1/departments
+	Anyone	none	Array, sorted by name	
+GET /api/v1/departments/:id
+	Anyone	none	A department	404 DEPARTMENT_NOT_FOUND
+POST /api/v1/departments
+	Admin	{ name, code }	201 and the department	code is stored uppercase. 409 on a duplicate
+GET /api/v1/events/:eventId/teams
+	Anyone	none	Array of teams, each with departmentId populated as { id, name, code }	404 EVENT_NOT_FOUND
+GET /api/v1/events/:eventId/teams/:teamId
+	Anyone	none	A team	404 TEAM_NOT_FOUND
+POST /api/v1/events/:eventId/teams
+	Captain or admin	{ name, members?: [{ name }], departmentId? }	201 and the team	A captain's department comes from their account and any departmentId they send is ignored. An admin must send departmentId
+PATCH /api/v1/events/:eventId/teams/:teamId
+	Captain (own team) or admin	{ name?, members? }	200 and the team	A captain can only edit while the event is open
+DELETE /api/v1/events/:eventId/teams/:teamId
+	Captain (own team) or admin	none	204	Frees the slot
+GET /dev/google-test
+	Development only	none	HTML test page	Not mounted when NODE_ENV is production
+
+Endpoints built so farExport to Sheets
+Still to be built by Tushita: GET /events, GET /events/:id, POST /events, PATCH /events/:id, PATCH /events/:id/status, DELETE /events/:id.
+User object returned by the API:
+json
+{
+  "id": "...",
+  "googleId": "...",
+  "email": "name@gmail.com",
+  "name": "Name",
+  "picture": "https://...",
+  "role": "viewer",
+  "departmentId": null,
+  "isActive": true,
+  "lastSeenNotificationAt": "2026-12-21T10:00:00.000Z",
+  "createdAt": "...",
+  "updatedAt": "..."
+}
+Use code with caution.
+passwordHash is never returned.
+
+How team registration stays safe
+
+• The Team collection has a unique index on (eventId, departmentId), so a department can never have two teams in one event, even if the code has a bug.
+• Each event has a teamCount. Registering a team claims a slot with one atomic update (teamCount must be below maxTeams and the status must be open) and inserts the team in the same transaction. Two captains competing for the last slot cannot both win.
+• Removing a team returns the slot in the same transaction.
