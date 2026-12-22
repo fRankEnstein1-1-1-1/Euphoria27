@@ -1,0 +1,124 @@
+import mongoose from 'mongoose';
+import {
+    MATCH_STATUS,
+    MATCH_STATUS_LIST,
+    SIDE_LIST,
+    SCORING_STATUS,
+    SCORING_STATUS_LIST,
+    RESULT_METHOD_LIST,
+} from '../config/constants.js';
+import { cleanJson } from './plugins/cleanJson.js';
+
+const { Schema } = mongoose;
+
+const dayFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+
+const sideSchema = new Schema(
+    {
+        teamName: { type: String, trim: true, maxlength: 100 },
+        departmentCode: {
+            type: String,
+            trim: true,
+            uppercase: true,
+            maxlength: 12,
+        },
+        departmentId: { type: Schema.Types.ObjectId, ref: 'Department' },
+        label: { type: String, trim: true, maxlength: 100 },
+        score: { type: Number, default: 0, min: 0 },
+    },
+    { _id: false, id: false },
+);
+
+const historySchema = new Schema(
+    {
+        by: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        at: { type: Date, default: Date.now },
+        scoreA: { type: Number, required: true },
+        scoreB: { type: Number, required: true },
+    },
+    { _id: false, id: false },
+);
+
+const matchSchema = new Schema(
+    {
+        category: { type: String, trim: true, maxlength: 50 },
+        sport: { type: String, required: true, trim: true, maxlength: 50 },
+        round: { type: String, trim: true, maxlength: 50 },
+        matchNumber: { type: Number, min: 1 },
+        venue: { type: String, trim: true, maxlength: 100 },
+
+        startsAt: { type: Date, required: true },
+        endsAt: { type: Date },
+        day: { type: String },
+
+        status: {
+            type: String,
+            enum: MATCH_STATUS_LIST,
+            default: MATCH_STATUS.SCHEDULED,
+        },
+        scorerId: { type: Schema.Types.ObjectId, ref: 'User' },
+
+        sideA: { type: sideSchema, default: () => ({}) },
+        sideB: { type: sideSchema, default: () => ({}) },
+
+        winnerSide: { type: String, enum: SIDE_LIST },
+        winnerDecidedBy: { type: String, enum: RESULT_METHOD_LIST },
+        scoringStatus: {
+            type: String,
+            enum: SCORING_STATUS_LIST,
+            default: SCORING_STATUS.PENDING,
+        },
+
+        nextMatchId: { type: Schema.Types.ObjectId, ref: 'Match' },
+        nextSlot: { type: String, enum: SIDE_LIST },
+
+        history: { type: [historySchema], default: [] },
+    },
+    { timestamps: true, optimisticConcurrency: true },
+);
+
+matchSchema.pre('validate', function () {
+    if (this.startsAt) {
+        this.day = dayFormatter.format(this.startsAt);
+    }
+
+    if (this.endsAt && this.startsAt && this.endsAt <= this.startsAt) {
+        this.invalidate('endsAt', 'End time must be after the start time');
+    }
+
+    const bothSidesFilled = Boolean(
+        this.sideA?.departmentCode && this.sideB?.departmentCode,
+    );
+
+    if (this.status === MATCH_STATUS.COMPLETED && !this.winnerSide) {
+        this.invalidate('winnerSide', 'A completed match needs a winner');
+    }
+
+    if ((this.winnerSide || this.status !== MATCH_STATUS.SCHEDULED) && !bothSidesFilled) {
+        this.invalidate(
+            'sideA.departmentCode',
+            'Both sides must be known before a match goes live or has a winner',
+        );
+    }
+
+    if (Boolean(this.nextMatchId) !== Boolean(this.nextSlot)) {
+        this.invalidate(
+            'nextSlot',
+            'nextMatchId and nextSlot must be set together',
+        );
+    }
+});
+
+matchSchema.index({ day: 1, category: 1, startsAt: 1 });
+matchSchema.index({ sport: 1, category: 1, matchNumber: 1 });
+matchSchema.index({ status: 1, startsAt: 1 });
+matchSchema.index({ scorerId: 1 });
+
+matchSchema.plugin(cleanJson);
+
+export const Match = mongoose.model('Match', matchSchema);

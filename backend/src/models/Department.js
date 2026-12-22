@@ -18,9 +18,12 @@ const departmentSchema = new mongoose.Schema(
             trim: true,
             maxlength: 12,
         },
+        totalPoints: { type: Number, default: 0 },
     },
     { timestamps: true },
 );
+
+departmentSchema.index({ totalPoints: -1 });
 
 departmentSchema.plugin(cleanJson);
 

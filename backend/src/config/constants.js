@@ -25,3 +25,32 @@ export const SCORE_MODES = Object.freeze({
 });
 
 export const SCORE_MODE_LIST = Object.values(SCORE_MODES);
+
+export const MATCH_STATUS = Object.freeze({
+    SCHEDULED: 'scheduled',
+    LIVE: 'live',
+    COMPLETED: 'completed',
+});
+
+export const MATCH_STATUS_LIST = Object.values(MATCH_STATUS);
+
+export const SIDES = Object.freeze({
+    A: 'A',
+    B: 'B',
+});
+
+export const SIDE_LIST = Object.values(SIDES);
+
+export const SCORING_STATUS = Object.freeze({
+    PENDING: 'pending',
+    SCORED: 'scored',
+});
+
+export const SCORING_STATUS_LIST = Object.values(SCORING_STATUS);
+
+export const RESULT_METHOD = Object.freeze({
+    SCORE: 'score',
+    MANUAL: 'manual',
+});
+
+export const RESULT_METHOD_LIST = Object.values(RESULT_METHOD);

@@ -423,3 +423,330 @@ How team registration stays safe
 • The Team collection has a unique index on (eventId, departmentId), so a department can never have two teams in one event, even if the code has a bug.
 • Each event has a teamCount. Registering a team claims a slot with one atomic update (teamCount must be below maxTeams and the status must be open) and inserts the team in the same transaction. Two captains competing for the last slot cannot both win.
 • Removing a team returns the slot in the same transaction.
+
+
+# Euphoria backend: development notes
+
+Last updated: 23 Dec 2026. Backend only (Node.js, Express 5, MongoDB, plain JavaScript with ES modules). No code comments, to keep the style consistent.
+
+## Scope (changed on 23 Dec)
+
+The site does **not** take registrations. The organizers will hand over the fixtures (which team plays which, in which sport, when). The main goals are **scorers entering results** and a **department leaderboard**.
+
+- Roles in use: `admin`, `scorer`, `viewer`. The `captain` role is no longer needed.
+- Events, teams, captain registration and their routes are **kept in the project but unused**. Do not delete them. They still work and are tested.
+- A match carries its own side details (team name, department code, score), so it does not depend on Event or Team records.
+- The system should run itself: the admin only verifies and edits, and creates a match only in an emergency.
+
+## Status
+
+| Step | What | State |
+| --- | --- | --- |
+| 1 | Project setup, `/health` route | Done and tested |
+| 2 | MongoDB Atlas connection | Done and tested |
+| 3 | Error handler, Department model and routes | Done and tested |
+| 4 | User model, Google token check, `createUser` script | Done and tested |
+| 5 | Password step, session cookie, `/auth/me`, logout, login rate limit, role middleware | Done and tested |
+| 6a | Event and Team models, team registration routes, race-safe capacity check | Done and tested, now unused |
+| 6b | Events routes | Paused. Tushita has an unpushed branch, do not delete it |
+| 7a | Department `totalPoints` field | Done and tested |
+| 7b | New Match model | Done and tested (21 offline checks pass) |
+| 7c | Match routes | Not built. Match routes drafted earlier on 23 Dec were never used and are obsolete because the model was redesigned |
+| 8+ | Fixture import, bracket progression, scoring, points, leaderboard, notifications, admin tools | Not started |
+
+## Requirements
+
+- Node.js 20 or newer (`node -v`)
+- A MongoDB Atlas cluster (transactions need Atlas or a replica set, a plain local MongoDB will not work)
+- A Google OAuth Client ID (Google Cloud Console, Credentials, Web application, with `http://localhost:4000` as an authorized JavaScript origin)
+
+## First run
+
+```bash
+npm install
+```
+
+Create a `.env` file in the project root (never commit it):
+
+```
+NODE_ENV=development
+PORT=4000
+CLIENT_ORIGIN=http://localhost:3000
+MONGODB_URI=mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/euphoria?retryWrites=true&w=majority
+GOOGLE_CLIENT_ID=YOUR_CLIENT_ID.apps.googleusercontent.com
+JWT_SECRET=A_RANDOM_STRING_OF_AT_LEAST_32_CHARACTERS
+COOKIE_SAME_SITE=lax
+```
+
+Generate a secret with `node -p "require('crypto').randomBytes(48).toString('hex')"`. Special characters in the database password must be URL-encoded (`@` becomes `%40`). Each developer should use their own database name at the end of the URI (for example `/euphoria_tushita`) so test data does not mix.
+
+```bash
+npm run dev
+```
+
+Expected output:
+
+```
+MongoDB connected
+Euphoria API running on http://localhost:4000
+```
+
+`npm run dev` restarts when code changes, but not when `.env` changes. Restart it by hand after editing `.env`. The server refuses to start if `JWT_SECRET` is missing or shorter than 32 characters.
+
+## Project structure
+
+```
+src/
+  app.js                    builds the Express app
+  server.js                 checks JWT_SECRET, connects to the database, starts listening
+  config/
+    db.js                   connectDb(), dbState()
+    constants.js            ROLES, ROLE_LIST, PRIVILEGED_ROLES,
+                            EVENT_STATUS, EVENT_STATUS_LIST, SCORE_MODES, SCORE_MODE_LIST,
+                            MATCH_STATUS, MATCH_STATUS_LIST, SIDES, SIDE_LIST,
+                            SCORING_STATUS, SCORING_STATUS_LIST, RESULT_METHOD, RESULT_METHOD_LIST
+  middleware/
+    errorHandler.js         notFound, errorHandler
+    auth.js                 requireLogin, requireRole
+    rateLimiters.js         passwordLimiter
+  models/
+    plugins/cleanJson.js    _id becomes id, hides __v and passwordHash
+    Department.js           name, code, totalPoints
+    User.js
+    Match.js                the new match model (see below)
+    Event.js                unused
+    Team.js                 unused
+  routes/
+    index.js                mounts everything under /api/v1
+    health.js
+    departments.js
+    auth.js
+    teams.js                unused, mounted at /events/:eventId/teams
+    devGoogleTest.js        development only, remove before deploy
+    devLogin.js             development only, optional, remove before deploy
+  services/
+    teamService.js          unused (registerTeam, removeTeam)
+  utils/
+    AppError.js
+    googleAuth.js           verifyGoogleToken()
+    session.js              issueSession(), clearSession(), COOKIE_NAME
+scripts/
+  createUser.js             creates admin or scorer accounts
+  backfillDepartmentPoints.js   sets totalPoints to 0 on older departments
+  checkModels.js            offline checks for Department and Match (no database needed)
+  createTestEvent.js        unused
+  raceTest.js               unused
+```
+
+## Conventions (the frontend team can rely on these)
+
+- Base path: `/api/v1`. `/health` is also available without the prefix.
+- Field names are camelCase. IDs are strings exposed as `id`.
+- Dates are ISO 8601 strings in UTC.
+- Successful responses return the data directly, with no wrapper.
+- The login cookie is `euphoria_token`, HttpOnly, valid for 8 hours. The frontend never reads it. It only needs to send requests with credentials included.
+- Every error has this shape:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request data",
+    "details": [{ "path": "name", "message": "Required" }]
+  }
+}
+```
+
+`details` appears only when there is something to list.
+
+| Status | When | Codes in use |
+| --- | --- | --- |
+| 400 | Bad input | `VALIDATION_ERROR`, `INVALID_ID`, `INVALID_JSON`, `DEPARTMENT_REQUIRED`, `PASSWORD_NOT_REQUIRED` |
+| 401 | Not signed in or bad credentials | `INVALID_GOOGLE_TOKEN`, `NOT_LOGGED_IN`, `SESSION_EXPIRED`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`, `INVALID_LOGIN` |
+| 403 | Signed in but not allowed | `FORBIDDEN`, `EMAIL_NOT_VERIFIED`, `ACCOUNT_MISMATCH`, `ACCOUNT_DISABLED` |
+| 404 | Not found | `NOT_FOUND`, `DEPARTMENT_NOT_FOUND`, `EVENT_NOT_FOUND`, `TEAM_NOT_FOUND` |
+| 409 | Conflict | `DUPLICATE_ENTRY`, `ALREADY_REGISTERED`, `REGISTRATION_CLOSED`, `EVENT_FULL` |
+| 413 | Body too large | `PAYLOAD_TOO_LARGE` |
+| 429 | Too many password attempts | `TOO_MANY_ATTEMPTS` |
+| 500 | Server bug | `INTERNAL_ERROR` |
+
+## Roles
+
+| Role | What they can do |
+| --- | --- |
+| `admin` | Everything: manage departments, matches, scores, accounts, and corrections |
+| `scorer` | Enter scores and finish matches assigned to them (not built yet) |
+| `viewer` | Read only |
+| `captain` | Unused. Kept in the code from the registration design |
+
+The role always comes from the database. The client can never choose it. Anyone who signs in with Google for the first time becomes a `viewer`. Admin and scorer accounts are created in advance with `scripts/createUser.js` using the exact Google email the person will sign in with. They must also enter the password we gave them. There is one sign-in screen and no role toggle.
+
+## Sign-in flow
+
+1. The browser gets a Google ID token (Google Identity Services button).
+2. `POST /api/v1/auth/google` verifies the token on the server (issued for our Client ID, email verified).
+3. Known Google ID: that user. Known email with no Google ID (a pre-created account): link the Google ID. Unknown email: create a viewer.
+4. Viewer: the cookie is set immediately and the response is `{ user, requiresPassword: false }`.
+5. Admin or scorer: the response is `{ user: null, requiresPassword: true }` and no cookie is set. The frontend shows a password field and calls `POST /api/v1/auth/password` with the same `idToken` and the password. Only a correct password sets the cookie.
+6. `GET /api/v1/auth/me` returns the current user. The frontend uses `user.role` to decide which controls to show.
+
+Google ID tokens last about an hour. If the user takes longer on the password screen, they get `INVALID_GOOGLE_TOKEN` and sign in with Google again.
+
+Every protected request reloads the user from the database, so a disabled account or a changed role takes effect immediately. A session issued before a promotion cannot skip the password, because the cookie records whether the password step was passed.
+
+## Dev login for Postman (development only, optional)
+
+The Google token only comes from the browser, so Postman cannot sign in by itself. `POST /dev/login` with `{ "email": "...", "password": "..." }` issues the same cookie for an existing account (the password is needed for admin and scorer accounts only). It is mounted only when `NODE_ENV` is not `production` and also returns 404 in production. **It bypasses Google, so delete `src/routes/devLogin.js` and its two lines in `app.js` before deploying.** Use `localhost`, not `127.0.0.1`, in every URL so Postman keeps the cookie.
+
+## Models
+
+### Department
+
+`name` (unique), `code` (unique, uppercase), `totalPoints` (default 0, indexed for sorting). The leaderboard will rank departments by `totalPoints`. Departments created before this field existed need `node scripts/backfillDepartmentPoints.js` once.
+
+### Match
+
+| Field | Purpose |
+| --- | --- |
+| `category` | Free string for now, for filtering (for example fine arts). Normalize once the real list of 6 or 7 categories is fixed |
+| `sport`, `round`, `matchNumber`, `venue` | From the organizers' sheet. `matchNumber` is the order within a sport and will drive the bracket |
+| `startsAt`, `endsAt` | Real dates. `startsAt` is required and `endsAt` must be after it |
+| `day` | Filled in automatically in Indian time (like `2026-12-28`), so "today" filters work around midnight |
+| `status` | `scheduled`, `live`, `completed` |
+| `scorerId` | The person assigned to score it (optional) |
+| `sideA`, `sideB` | Each has `teamName` (display), `departmentCode` (used for points and the leaderboard), `departmentId` (link), `label` (like "Winner of Match 5" while the side is empty) and `score` |
+| `winnerSide` | `A` or `B`, the highest score wins |
+| `winnerDecidedBy` | `score`, or `manual` when the scorer or admin broke a tie |
+| `scoringStatus` | `pending` or `scored`, guards against awarding points twice |
+| `nextMatchId`, `nextSlot` | Which match the winner moves into, and as side `A` or `B` |
+| `history` | Log of score changes with who made them |
+
+Rules the model enforces: sport and start time are required, scores cannot be negative, a completed match needs a winner, a match cannot go live or have a winner until both sides have a department code, and `nextMatchId` and `nextSlot` are set together. Department codes are trimmed and uppercased. A department playing itself is **not** blocked. Concurrent edits are rejected (optimistic concurrency).
+
+## Planned design (decided, not built yet)
+
+- **Import.** The organizers' sheet (one row per match, including future rounds with their dates) is imported by the admin. An import preview reports unknown department codes, missing dates, rounds that do not add up and a department playing itself before anything is saved. Department codes must exist in the department list.
+- **Bracket.** The import creates every round at once and links matches in order (match 1 and 2 feed semi-final 1, and so on). Later-round sides start empty with a label.
+- **Progression.** When a scorer finishes a match, the system writes the winner into the next match automatically. A match with an empty side cannot be scored. If the organizers decide semi-final pairings by a draw, the admin sets that link once.
+- **Finishing a match** (one all-or-nothing step): save the winner and mark the match completed and scored, write the points record, increase the department's `totalPoints`, add a notification, and fill the next match. A second finish does nothing.
+- **Ties.** The scorer picks the winner by hand (or the admin does). A rematch is created manually by the admin.
+- **Corrections.** The admin can change a finished match only while the next match has not started. Points are reversed and re-awarded, never edited in place.
+- **Leaderboard.** Departments ranked by `totalPoints`, served from an in-memory cache.
+- **Live updates.** The page asks for a small snapshot every 10 seconds. No constant connection, because free hosting sleeps.
+- **Notifications.** One shared inbox with an unread count.
+- **Admin tools.** Create scorers, change roles, disable accounts, reset passwords, audit log.
+
+## Endpoints built so far
+
+| Method and path | Who | Body | Success | Notes |
+| --- | --- | --- | --- | --- |
+| `GET /health` | Anyone | none | `{ status, db, uptimeSeconds }` | `db` is `connected` or `disconnected` |
+| `POST /api/v1/auth/google` | Anyone | `{ idToken }` | `{ user, requiresPassword }` | Sets the cookie for viewers only |
+| `POST /api/v1/auth/password` | Anyone | `{ idToken, password }` | `{ user }` | Sets the cookie. 10 failed attempts per 15 minutes per IP, then 429 |
+| `GET /api/v1/auth/me` | Signed in | none | `{ user }` | 401 if not signed in |
+| `POST /api/v1/auth/logout` | Anyone | none | 204 | Clears the cookie |
+| `GET /api/v1/departments` | Anyone | none | Array, sorted by name | Each includes `totalPoints` |
+| `GET /api/v1/departments/:id` | Anyone | none | A department | 404 `DEPARTMENT_NOT_FOUND` |
+| `POST /api/v1/departments` | Admin | `{ name, code }` | 201 and the department | `code` is stored uppercase. `totalPoints` cannot be set. 409 on a duplicate |
+| `GET /dev/google-test` | Development only | none | HTML test page | Not mounted when `NODE_ENV` is `production` |
+| `POST /dev/login` | Development only, optional | `{ email, password? }` | `{ user }` | For Postman. Remove before deploy |
+
+Unused but still working (from the registration design): `GET/POST/PATCH/DELETE /api/v1/events/:eventId/teams`. No match routes exist yet.
+
+User object returned by the API:
+
+```json
+{
+  "id": "...",
+  "googleId": "...",
+  "email": "name@gmail.com",
+  "name": "Name",
+  "picture": "https://...",
+  "role": "viewer",
+  "departmentId": null,
+  "isActive": true,
+  "lastSeenNotificationAt": "2026-12-23T10:00:00.000Z",
+  "createdAt": "...",
+  "updatedAt": "..."
+}
+```
+
+`passwordHash` is never returned.
+
+## Creating accounts and checking models
+
+```bash
+node scripts/createUser.js --email a@gmail.com --name "Asha" --role admin --password "a-long-password"
+node scripts/createUser.js --email s@gmail.com --name "Sam" --role scorer --password "another-long-password"
+node scripts/backfillDepartmentPoints.js
+node scripts/checkModels.js
+```
+
+Passwords need at least 10 characters and stay in your shell history, so use a throwaway one and change it later. Create departments with `POST /api/v1/departments` while signed in as admin. To test as a different role, change the `role` field in Atlas (or run `createUser` again) and sign in again.
+
+## Testing so far (all passed)
+
+- Health route and database state, including a deliberately wrong database password at startup.
+- Departments: create, duplicate, empty body, invalid JSON, list, bad id, missing id, unknown route.
+- Auth: viewer sign-in, repeat sign-in, privileged account needs password, wrong password, right password, logout, tampered cookie, disabled account, role check on a protected route, session issued before promotion cannot skip the password, password rate limit.
+- Team registration (now unused): race test, admin and captain rules, closed and full events.
+- Department and Match models: `node scripts/checkModels.js` runs 21 checks offline (defaults, uppercasing, Indian-time `day`, empty later-round sides, winner and status rules, bracket link rule, bad input).
+
+## Open questions (waiting on the organizers or the team)
+
+- [ ] **Points rules**, from the other team: per match win, per final placing, or both, and how many points
+- [ ] **Category list**: the 6 or 7 categories and their short codes
+- [ ] **The sheet**: exact columns (match number, round, dates of every round, scorer email). Assumed format: category, sport, round, match number, date, start and end time, venue, team A name and department code, team B name and department code, scorer email, with later rounds' teams left blank
+- [ ] **Scorer assignment**: per match, per sport, or a mix
+- [ ] **Odd team counts, third-place matches or league stages**: assumed none (clean 4, 2, 1 knockouts for 8 departments)
+- [ ] Can a department ever play itself?
+- [ ] **Tushita's next task**: admin user management was suggested (create scorers, change roles, disable, reset password). Decide later
+- [ ] **Email scope**: which events send emails and to whom, decide later
+
+## Known gaps and to do before deploying
+
+- [ ] Fixture import with a preview report
+- [ ] Bracket linking and automatic progression
+- [ ] Match routes (list with filters by `day`, `category`, `sport`, `status`; view; edit; scorer's "my matches")
+- [ ] Scoring: start, update score, finish (with the all-or-nothing step above)
+- [ ] Points record, `totalPoints` updates and reversal, leaderboard, cache and snapshot endpoint
+- [ ] Notifications and the unread count
+- [ ] Admin endpoints to create users, change roles, disable accounts and reset passwords
+- [ ] Audit log for admin changes
+- [ ] Add a general rate limit. Keep it generous, because many students share one college Wi-Fi IP
+- [ ] Remove `devGoogleTest.js` and `devLogin.js` and their lines in `app.js`
+- [ ] Add a `start` script (`node src/server.js`) to `package.json`
+- [ ] Replace the throwaway admin passwords
+- [ ] Restrict Atlas Network Access (remove `0.0.0.0/0` if used)
+- [ ] Click **Publish app** on the Google OAuth consent screen (Audience page). It is in Testing mode now. Basic sign-in scopes (openid, email, profile) already let any account in, but students would see a "testing" warning. Only basic scopes are requested, so the 100-user cap does not apply. After publishing, test sign-in with a few outside accounts (phone, personal Gmail, college Google account), since a college Workspace admin can block third-party apps
+- [ ] Set `CLIENT_ORIGIN` to the real frontend URL and `NODE_ENV=production` on the host
+- [ ] Decide how the frontend calls the API: proxy `/api` through Next.js (recommended, one domain) or `COOKIE_SAME_SITE=none` with a cross-site cookie. Test sign-in on a real phone either way
+- [ ] Keep at least two admin accounts
+- [ ] Export or back up the database before the event
+- [ ] Load test the leaderboard and snapshot with a few hundred simulated users
+
+## Common problems
+
+| Problem | Likely cause |
+| --- | --- |
+| `Cannot find package` | `npm install` not run, or wrong folder |
+| `ERR_MODULE_NOT_FOUND` | Missing `.js` extension in a relative import, or a wrong folder name |
+| `Authentication failed` | Wrong Atlas user or password, or unencoded special character |
+| Connection timeout | Your IP is not in Atlas Network Access, or the network blocks it (try a phone hotspot) |
+| Requests hang with no response | Express 4 installed. Run `npm install express@5` |
+| `req.body` is undefined | Missing `Content-Type: application/json` header |
+| Server exits with `JWT_SECRET must be set` | `.env` line missing, under 32 characters, or the server was not restarted |
+| `/auth/me` always 401 after login | Cookie missing. Use `http://localhost:4000`, not `127.0.0.1`, and check `cookieParser()` is in `app.js` |
+| Postman gets 401 on protected routes | The Google token only comes from the browser. Use `/dev/login`, or the test page at `/dev/google-test` |
+| `/dev/login` returns 404 | `NODE_ENV` is not `development`, or `devLogin` is not mounted after `cookieParser()` |
+| No Google button on the test page | `GOOGLE_CLIENT_ID` empty, or server not restarted after editing `.env` |
+| `origin_mismatch` from Google | Add `http://localhost:4000` to Authorized JavaScript origins and wait a few minutes |
+| Departments show no `totalPoints` | Run `node scripts/backfillDepartmentPoints.js` |
+| `Transaction numbers are only allowed on a replica set member` | Local MongoDB without a replica set. Use Atlas |
+| Duplicate checks not working on a fresh database | Unique indexes are still building. Wait a few seconds and restart |
+
+## Next session
+
+1. Decide the sheet format and the points shape (or write the default assumptions down).
+2. Design and build the fixture import with its preview report and bracket linking.
+3. Build match routes and scoring, then the points record and leaderboard.
