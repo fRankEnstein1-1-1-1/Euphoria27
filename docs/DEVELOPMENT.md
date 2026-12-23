@@ -750,3 +750,83 @@ Passwords need at least 10 characters and stay in your shell history, so use a t
 1. Decide the sheet format and the points shape (or write the default assumptions down).
 2. Design and build the fixture import with its preview report and bracket linking.
 3. Build match routes and scoring, then the points record and leaderboard.
+
+# Project Progress Update
+
+**Date: 23 December 2026**
+
+## 1. Match Bracket Generation
+- Implemented the bracket-generation logic for the cricket tournament.
+- Supports 8 departments:
+  - 4 Quarter-Finals
+  - 2 Semi-Finals
+  - 1 Final
+- Automatically links winning teams to their next matches.
+- Validates bracket structure and match progression.
+
+## 2. Match Service
+Implemented match-related functionality, including:
+- Fetching match details.
+- Updating live scores.
+- Starting and finishing matches.
+- Deciding match winners.
+- Automatically progressing winners to the next round.
+- Validating scorer permissions.
+- Preventing invalid match progression and links.
+
+## 3. Match API Routes
+Added the following endpoints:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/matches` | Get all matches |
+| GET | `/matches/:id` | Get match details |
+| POST | `/matches` | Create a match |
+| PATCH | `/matches/:id` | Update match details |
+| PATCH | `/matches/:id/score` | Update live score |
+| POST | `/matches/:id/finish` | Finish a match |
+
+## 4. Cricket Tournament Data
+- Added sample cricket tournament data.
+- Included 8 departments and their fixtures.
+- Added schedules for Quarter-Finals, Semi-Finals and Final.
+- Created a seed script to populate tournament data.
+
+## 5. Error Handling
+- Added handling for Mongoose `VersionError`.
+- Concurrent match updates return HTTP `409`.
+- Added the `MATCH_CHANGED` error response.
+
+## 6. Testing
+
+<badge color="success">All tests passed</badge>
+
+- Completed the planned testing.
+- All tests passed successfully.
+- Match bracket generation and winner progression verified.
+- Match-related functionality verified.
+
+## 7. Remaining Development Work
+- Points-awarding system.
+- Points ledger.
+- Leaderboard integration.
+- Notifications.
+- Match correction functionality.
+- Additional admin functionality.
+
+## 8. Current Project Status
+
+| Component | Status |
+|---|---|
+| Match model | Completed |
+| Bracket generation | Completed |
+| Match service | Completed |
+| Match API routes | Completed |
+| Cricket seed data | Completed |
+| Error handling | Completed |
+| Testing | Passed |
+| Points system | Pending |
+| Leaderboard | Pending |
+| Notifications | Pending |
+
+**Overall Progress:** Match management and tournament bracket functionality have been implemented and tested successfully. All tests have passed. The next development phase will focus on points management, leaderboard integration and the remaining administrative features.

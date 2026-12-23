@@ -1,3 +1,4 @@
+
 import { ZodError } from 'zod';
 import mongoose from 'mongoose';
 import { AppError } from '../utils/AppError.js';
@@ -24,6 +25,7 @@ export function errorHandler(err, req, res, next) {
         code = err.code;
         message = err.message;
         details = err.details;
+
     } else if (err instanceof ZodError) {
         status = 400;
         code = 'VALIDATION_ERROR';
@@ -32,6 +34,7 @@ export function errorHandler(err, req, res, next) {
             path: i.path.join('.'),
             message: i.message,
         }));
+
     } else if (err instanceof mongoose.Error.ValidationError) {
         status = 400;
         code = 'VALIDATION_ERROR';
@@ -40,10 +43,12 @@ export function errorHandler(err, req, res, next) {
             path: e.path,
             message: e.message,
         }));
+
     } else if (err instanceof mongoose.Error.CastError) {
         status = 400;
         code = 'INVALID_ID';
         message = `Invalid value for ${err.path}`;
+
     } else if (err?.code === 11000) {
         status = 409;
         code = 'DUPLICATE_ENTRY';
@@ -52,14 +57,21 @@ export function errorHandler(err, req, res, next) {
             path: field,
             message: 'must be unique',
         }));
+
     } else if (err?.type === 'entity.parse.failed') {
         status = 400;
         code = 'INVALID_JSON';
         message = 'Request body is not valid JSON';
+
     } else if (err?.type === 'entity.too.large') {
         status = 413;
         code = 'PAYLOAD_TOO_LARGE';
         message = 'Request body is too large';
+
+    } else if (err instanceof mongoose.Error.VersionError) {
+        status = 409;
+        code = 'MATCH_CHANGED';
+        message = 'This match was just changed, reload and try again';
     }
 
     if (status >= 500) console.error(err);
