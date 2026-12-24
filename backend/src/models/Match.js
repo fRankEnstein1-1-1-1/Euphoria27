@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
 import {
+    MATCH_FORMAT,
+    MATCH_FORMAT_LIST,
+    LEAGUE_STAGE_LIST,
     MATCH_STATUS,
     MATCH_STATUS_LIST,
     SIDE_LIST,
@@ -30,6 +33,7 @@ const sideSchema = new Schema(
         departmentId: { type: Schema.Types.ObjectId, ref: 'Department' },
         label: { type: String, trim: true, maxlength: 100 },
         score: { type: Number, default: 0, min: 0 },
+        sourceRank: { type: Number, min: 1 },
     },
     { _id: false, id: false },
 );
@@ -48,6 +52,12 @@ const matchSchema = new Schema(
     {
         category: { type: String, trim: true, maxlength: 50 },
         sport: { type: String, required: true, trim: true, maxlength: 50 },
+        format: {
+            type: String,
+            enum: MATCH_FORMAT_LIST,
+            default: MATCH_FORMAT.KNOCKOUT,
+        },
+        stage: { type: String, enum: LEAGUE_STAGE_LIST },
         round: { type: String, trim: true, maxlength: 50 },
         matchNumber: { type: Number, min: 1 },
         venue: { type: String, trim: true, maxlength: 100 },
@@ -106,6 +116,16 @@ matchSchema.pre('validate', function () {
         );
     }
 
+    const isLeague = this.format === MATCH_FORMAT.LEAGUE;
+
+    if (isLeague !== Boolean(this.stage)) {
+        this.invalidate('stage', 'League matches need a stage, knockout matches have none');
+    }
+
+    if (isLeague && this.nextMatchId) {
+        this.invalidate('nextMatchId', 'League matches do not link to a next match');
+    }
+
     if (Boolean(this.nextMatchId) !== Boolean(this.nextSlot)) {
         this.invalidate(
             'nextSlot',
@@ -116,6 +136,7 @@ matchSchema.pre('validate', function () {
 
 matchSchema.index({ day: 1, category: 1, startsAt: 1 });
 matchSchema.index({ sport: 1, category: 1, matchNumber: 1 });
+matchSchema.index({ sport: 1, category: 1, format: 1, stage: 1 });
 matchSchema.index({ status: 1, startsAt: 1 });
 matchSchema.index({ scorerId: 1 });
 

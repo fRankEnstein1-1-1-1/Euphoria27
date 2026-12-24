@@ -2,8 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { Match } from '../models/Match.js';
 import { findMatch, saveMatch, updateScore, finishMatch } from '../services/matchService.js';
+import { getStandings } from '../services/leagueService.js';
 import { requireLogin, requireRole } from '../middleware/auth.js';
-import { MATCH_STATUS_LIST, ROLES, SIDE_LIST } from '../config/constants.js';
+import {
+    LEAGUE_STAGE_LIST,
+    MATCH_FORMAT_LIST,
+    MATCH_STATUS_LIST,
+    ROLES,
+    SIDE_LIST,
+} from '../config/constants.js';
 
 const router = Router();
 
@@ -20,6 +27,8 @@ const sideSchema = z.strictObject({
 const createSchema = z.strictObject({
     category: z.string().trim().min(1).max(50),
     sport: z.string().trim().min(1).max(50),
+    format: z.enum(MATCH_FORMAT_LIST).optional(),
+    stage: z.enum(LEAGUE_STAGE_LIST).optional(),
     round: z.string().trim().max(50).optional(),
     matchNumber: z.number().int().min(1).optional(),
     venue: z.string().trim().max(100).optional(),
@@ -37,8 +46,16 @@ const editSchema = createSchema.partial();
 const listSchema = z.object({
     sport: z.string().optional(),
     category: z.string().optional(),
+    format: z.enum(MATCH_FORMAT_LIST).optional(),
+    stage: z.enum(LEAGUE_STAGE_LIST).optional(),
     day: z.iso.date().optional(),
     status: z.enum(MATCH_STATUS_LIST).optional(),
+});
+
+const standingsSchema = z.object({
+    sport: z.string().min(1),
+    category: z.string().min(1),
+    stage: z.enum(['league', 'super4']).default('league'),
 });
 
 const scoreSchema = z.strictObject({ scoreA: score, scoreB: score });
@@ -53,6 +70,10 @@ router.get('/', async (req, res) => {
         .select('-history')
         .sort({ startsAt: 1, matchNumber: 1 });
     res.json(matches);
+});
+
+router.get('/standings', async (req, res) => {
+    res.json(await getStandings(standingsSchema.parse(req.query)));
 });
 
 router.get('/:id', async (req, res) => {

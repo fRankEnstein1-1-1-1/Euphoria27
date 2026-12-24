@@ -830,3 +830,84 @@ Added the following endpoints:
 | Notifications | Pending |
 
 **Overall Progress:** Match management and tournament bracket functionality have been implemented and tested successfully. All tests have passed. The next development phase will focus on points management, leaderboard integration and the remaining administrative features.
+
+
+Not only frontend. The upload screen and preview display are your frontend teammate's job, but **reading the sheet, checking it and saving the matches is backend work**. We still need to build two routes for that, one to preview and one to confirm, once you have the organisers' sheet format.
+
+Here is today's update to paste into `DEVELOPMENT.md`:
+
+````markdown
+## Update: 24 December 2026 (match APIs)
+
+### What changed
+- Two match formats: `knockout` (non-sports) and `league` (sports).
+- League flow: all teams play each other → top 4 play each other (`super4`) → top 2 play the `final`.
+- League ranking is by points (1 per win). If teams are tied at the qualifying cut, the next stage stays empty until the admin creates a tie-breaker match.
+- Knockout winners move to the next match automatically.
+
+### Match routes (base path `/api/v1`)
+Send requests with cookies (`credentials: 'include'`).
+
+| Method | Path | Who | What it does | Takes |
+|---|---|---|---|---|
+| GET | `/matches` | Public | List matches by start time | Optional query: `sport`, `category`, `day` (YYYY-MM-DD, IST), `status`, `format`, `stage` |
+| GET | `/matches/standings` | Public | League or Super 4 table | Query: `sport`, `category` (required), `stage` (`league` default, or `super4`) |
+| GET | `/matches/:id` | Public | One match | Match id |
+| POST | `/matches` | Admin | Create a match (also tie-breakers) | Match body below |
+| PATCH | `/matches/:id` | Admin | Edit a match, assign a scorer | Any fields of the match body |
+| PATCH | `/matches/:id/score` | Admin, assigned scorer | Save a live score; status becomes `live` | `{ "scoreA": 40, "scoreB": 30 }` |
+| POST | `/matches/:id/finish` | Admin, assigned scorer | Finish the match | `{ "scoreA": 120, "scoreB": 98, "winnerSide": "A" }` (`winnerSide` needed only if scores are level) |
+
+### Match body (create and edit)
+Required on create: `category`, `sport`, `startsAt`. Unknown fields are rejected.
+
+```json
+{
+  "category": "Sports",
+  "sport": "Cricket",
+  "format": "league",
+  "stage": "league",
+  "round": "League",
+  "matchNumber": 36,
+  "venue": "Ground 1",
+  "startsAt": "2026-12-30T10:00:00+05:30",
+  "endsAt": "2026-12-30T12:00:00+05:30",
+  "sideA": { "departmentCode": "CSE", "teamName": "CSE Strikers" },
+  "sideB": { "departmentCode": "IT" },
+  "scorerId": "<user id>"
+}
+```
+
+- `format`: `knockout` (default) or `league`.
+- `stage`: `league`, `super4` or `final`. Required for league, not allowed for knockout.
+- Knockout linking: `nextMatchId` and `nextSlot` (`A` or `B`), always together.
+- A side can also have a `label` (placeholder text).
+
+### Responses
+- List returns an array of matches. List and single match do not include `history`.
+- Match fields: `id`, the body fields above, `day`, `status` (`scheduled`, `live`, `completed`), `winnerSide`, `winnerDecidedBy` (`score`, `manual`), `scoringStatus`. Each side has `score`, and may have `departmentId`, `label`, `sourceRank`.
+- An undecided side has no `departmentCode`; show its `label`.
+- Finish returns `{ match, nextMatch, qualified }`. `nextMatch` is null if there is no linked match. `qualified` lists department codes when a league stage is decided, otherwise it is empty.
+- Standings rows: `departmentCode`, `departmentId`, `teamName`, `played`, `wins` (= points), `losses`, `scored`, `difference`. Level teams are listed alphabetically; this is display order only.
+
+### Errors
+Shape: `{ "error": { "code", "message", "details"? } }`
+
+| Status | Codes |
+|---|---|
+| 400 | `VALIDATION_ERROR`, `INVALID_ID`, `WINNER_REQUIRED`, `WINNER_MISMATCH`, `UNKNOWN_DEPARTMENT`, `SAME_DEPARTMENT`, `INVALID_SCORER`, `INVALID_LINK` |
+| 401 | `NOT_LOGGED_IN`, `SESSION_EXPIRED`, `PASSWORD_REQUIRED` |
+| 403 | `FORBIDDEN` |
+| 404 | `MATCH_NOT_FOUND` |
+| 409 | `MATCH_COMPLETED`, `MATCH_STARTED`, `SIDES_NOT_READY`, `NEXT_MATCH_STARTED`, `SLOT_TAKEN`, `MATCH_CHANGED` |
+
+### Not built yet
+- Fixture upload with preview (test data is loaded by seed scripts)
+- Correcting a finished match
+- Draws
+- Department points and leaderboard, live snapshot, notifications
+- Admin account management (Tushita)
+
+### Testing
+Provided tests passed. Scorer login, tie-breakers and knockout on a real database still need checking.
+````

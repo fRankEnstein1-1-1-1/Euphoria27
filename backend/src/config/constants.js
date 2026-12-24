@@ -54,3 +54,18 @@ export const RESULT_METHOD = Object.freeze({
 });
 
 export const RESULT_METHOD_LIST = Object.values(RESULT_METHOD);
+
+export const MATCH_FORMAT = Object.freeze({
+    KNOCKOUT: 'knockout',
+    LEAGUE: 'league',
+});
+
+export const MATCH_FORMAT_LIST = Object.values(MATCH_FORMAT);
+
+export const LEAGUE_STAGE = Object.freeze({
+    LEAGUE: 'league',
+    SUPER_FOUR: 'super4',
+    FINAL: 'final',
+});
+
+export const LEAGUE_STAGE_LIST = Object.values(LEAGUE_STAGE);

@@ -3,7 +3,14 @@ import { Match } from '../models/Match.js';
 import { Department } from '../models/Department.js';
 import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
-import { MATCH_STATUS, RESULT_METHOD, ROLES, SIDES } from '../config/constants.js';
+import {
+    MATCH_FORMAT,
+    MATCH_STATUS,
+    RESULT_METHOD,
+    ROLES,
+    SIDES,
+} from '../config/constants.js';
+import { advanceLeague } from './leagueService.js';
 
 export async function findMatch(id, session = null) {
     const match = await Match.findById(id).session(session);
@@ -79,7 +86,10 @@ export async function finishMatch(id, user, { scoreA, scoreB, winnerSide }) {
             await nextMatch.save({ session });
         }
 
-        return { match, nextMatch };
+        const qualified =
+            match.format === MATCH_FORMAT.LEAGUE ? await advanceLeague(match, session) : [];
+
+        return { match, nextMatch, qualified };
     });
 }
 
