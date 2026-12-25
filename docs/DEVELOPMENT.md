@@ -911,3 +911,16 @@ Shape: `{ "error": { "code", "message", "details"? } }`
 ### Testing
 Provided tests passed. Scorer login, tie-breakers and knockout on a real database still need checking.
 ````
+
+## Update: 25 December 2026 (fixture import)
+
+Admin only. Read the CSV file in the browser (`await file.text()`) and send it as `{ "csv": "..." }` (max 100 KB).
+
+| Method | Path | What it does | Returns |
+|---|---|---|---|
+| POST | `/api/v1/fixtures/preview` | Checks the sheet, saves nothing | `valid`, `errors` (`row`, `message`), `summary`, `matches` |
+| POST | `/api/v1/fixtures/import` | Checks again and saves all matches | `imported`, `summary` |
+
+- A bad sheet on import returns 400 `INVALID_SHEET`, with row errors in `details`.
+- Enable "Confirm" only when `valid` is true, and disable it after one click.
+- Match ids in the preview are temporary.
