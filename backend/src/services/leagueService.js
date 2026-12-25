@@ -15,7 +15,7 @@ const ROUND_NAMES = {
     [LEAGUE_STAGE.FINAL]: 'Final',
 };
 
-function roundRobin(entries) {
+export function roundRobin(entries) {
     const rotation = [...entries];
     if (rotation.length % 2) rotation.push(null);
     const pairs = [];
@@ -125,7 +125,11 @@ export function computeStandings(matches) {
     }
 
     return [...table.values()].sort(
-        (a, b) => b.wins - a.wins || a.departmentCode.localeCompare(b.departmentCode),
+        (a, b) =>
+            b.wins - a.wins ||
+            b.difference - a.difference ||
+            b.scored - a.scored ||
+            a.departmentCode.localeCompare(b.departmentCode),
     );
 }
 
@@ -133,6 +137,9 @@ export async function getStandings({ sport, category, stage }) {
     const matches = await Match.find({ sport, category, stage, format: MATCH_FORMAT.LEAGUE });
     return computeStandings(matches);
 }
+
+const isLevel = (a, b) =>
+    a.wins === b.wins && a.difference === b.difference && a.scored === b.scored;
 
 export async function advanceLeague(match, session) {
     const next = NEXT_STAGE[match.stage];
@@ -147,9 +154,12 @@ export async function advanceLeague(match, session) {
     if (current.some((m) => m.status !== MATCH_STATUS.COMPLETED)) return [];
 
     const table = computeStandings(current);
-    const qualified = table.slice(0, next.qualifiers);
+    let qualified = table.slice(0, next.qualifiers);
+
     const firstOut = table[next.qualifiers];
-    if (firstOut && firstOut.wins === qualified.at(-1).wins) return [];
+    if (firstOut) {
+        qualified = qualified.filter((row) => !isLevel(row, firstOut));
+    }
 
     const upcoming = await Match.find(nextFilter).session(session);
 
