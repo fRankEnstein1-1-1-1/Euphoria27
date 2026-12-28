@@ -8,9 +8,11 @@ import {
     MATCH_STATUS,
     RESULT_METHOD,
     ROLES,
+    SCORING_STATUS,
     SIDES,
 } from '../config/constants.js';
 import { advanceLeague } from './leagueService.js';
+import { awardWin } from './pointsService.js';
 
 export async function findMatch(id, session = null) {
     const match = await Match.findById(id).session(session);
@@ -67,8 +69,13 @@ export async function finishMatch(id, user, { scoreA, scoreB, winnerSide }) {
 
         const result = decideWinner(scoreA, scoreB, winnerSide);
         applyScore(match, user, scoreA, scoreB);
-        match.set({ ...result, status: MATCH_STATUS.COMPLETED });
+        match.set({
+            ...result,
+            status: MATCH_STATUS.COMPLETED,
+            scoringStatus: SCORING_STATUS.SCORED,
+        });
         await match.save({ session });
+        await awardWin(match, session);
 
         let nextMatch = null;
 

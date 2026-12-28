@@ -924,3 +924,103 @@ Admin only. Read the CSV file in the browser (`await file.text()`) and send it a
 - A bad sheet on import returns 400 `INVALID_SHEET`, with row errors in `details`.
 - Enable "Confirm" only when `valid` is true, and disable it after one click.
 - Match ids in the preview are temporary.
+
+
+Update: 28 December 2026 (leaderboard, points and snapshot cache)
+Finished matches now award department points. A public snapshot endpoint serves the leaderboard plus live / recent / upcoming matches from an in-memory cache with ETag support.
+Points values (placeholders)
+Defined in src/config/points.js:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Stage / formatPoints for a winleague2super45knockout10final20
+Every win counts (including tie-breakers). Scores themselves do not contribute to points — only the fixed stage value is awarded. Ask the organisers for the real values and whether tie-breaker matches should earn department points.
+New files
+
+src/config/points.js — WIN_POINTS table
+src/models/PointsEntry.js — ledger of awarded points (unique on match + reason + revision)
+src/services/pointsService.js — awardWin, recalculateTotals, getLeaderboard
+src/utils/cache.js — simple versioned memory cache with max age and ETag
+src/services/snapshotService.js — builds and caches the public snapshot
+src/routes/leaderboard.js — snapshot, leaderboard and admin recalculate routes
+scripts/rebuildPoints.js — one-time rebuild of points from already-finished matches
+src/routes/devLeaderboardTest.js — development-only test page at /dev/leaderboard
+
+Changes to existing files
+
+src/services/matchService.js — finishMatch now calls awardWin inside the same transaction and sets scoringStatus: scored
+src/routes/index.js — mounts leaderboard routes; invalidates the snapshot cache on any successful non-GET request
+src/app.js — mounts devLeaderboardTest when NODE_ENV !== 'production'
+
+New endpoints
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+MethodPathWhoReturnsGET/api/v1/snapshotPublic{ leaderboard, live, recent, upcoming } (ETag + Cache-Control: no-cache)GET/api/v1/leaderboardPublicRanked array: rank, id, name, code, totalPointsPOST/api/v1/leaderboard/recalculateAdminRecalculates totals from the points ledger and returns the leaderboard
+
+Poll /snapshot every 10 seconds. The browser handles ETag caching (304 when unchanged).
+Pause polling when the tab is hidden.
+Departments on equal points share a rank.
+Notifications are not in the snapshot yet.
+
+How to rebuild historical points
+Bashnode scripts/rebuildPoints.js
+Run once after deploying this change (or after changing the points table / a --reset). Blocked in production.
+Development test page
+Open http://localhost:4000/dev/leaderboard (requires NODE_ENV=development).
+
+Sign in as admin first via /dev/google-test.
+Buttons: Refresh now, Finish next match (writes to DB), Recalculate totals.
+The page polls the snapshot every 10 s and shows 304 vs 200 behaviour.
+
+To confirm the cache is reading the database only when needed, temporarily add console.log('Snapshot read from database'); as the first line of loadSnapshot in snapshotService.js, then watch the terminal while using the test page.
+Note on league points
+A finished league match awards 2 points to the winning department (see table above). Match scores (e.g. 8–5) only decide the winner; they are not added to totalPoints.

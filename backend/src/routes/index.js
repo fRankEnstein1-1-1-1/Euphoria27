@@ -2,18 +2,27 @@ import { Router } from 'express';
 import departments from './departments.js';
 import auth from './auth.js';
 import teams from './teams.js';
-import matches from './matches.js';
 import fixtures from './fixtures.js';
-
+import matches from './matches.js';
+import leaderboard from './leaderboard.js';
+import { snapshotCache } from '../services/snapshotService.js';
 
 const router = Router();
 
+router.use((req, res, next) => {
+    if (req.method !== 'GET') {
+        res.on('finish', () => {
+            if (res.statusCode < 400) snapshotCache.invalidate();
+        });
+    }
+    next();
+});
+
+router.use(leaderboard);
 router.use('/departments', departments);
 router.use('/events/:eventId/teams', teams);
 router.use('/auth', auth);
-
 router.use('/matches', matches);
-
 router.use('/fixtures', fixtures);
 
 export default router;
