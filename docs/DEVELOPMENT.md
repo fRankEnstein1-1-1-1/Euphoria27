@@ -1024,3 +1024,17 @@ The page polls the snapshot every 10 s and shows 304 vs 200 behaviour.
 To confirm the cache is reading the database only when needed, temporarily add console.log('Snapshot read from database'); as the first line of loadSnapshot in snapshotService.js, then watch the terminal while using the test page.
 Note on league points
 A finished league match awards 2 points to the winning department (see table above). Match scores (e.g. 8–5) only decide the winner; they are not added to totalPoints.
+
+
+## Update: 29 December 2026 (notifications)
+
+| Method | Path (under `/api/v1`) | Who | What it does |
+|---|---|---|---|
+| GET | `/notifications` | Public | Latest 50 |
+| GET | `/notifications/unread` | Signed in | `{ count }` for the badge |
+| POST | `/notifications/seen` | Signed in | Marks all as seen |
+| POST | `/notifications` | Admin | Announcement: `title`, `message`, optional `link` |
+| DELETE | `/notifications/:id` | Admin | Deletes one (204) |
+
+- Fields: `id`, `type` (`result`, `final`, `announcement`), `title`, `message`, `link`, `createdAt`.
+- `/snapshot` now includes the latest 20 as `notifications`.

@@ -5,12 +5,13 @@ import teams from './teams.js';
 import fixtures from './fixtures.js';
 import matches from './matches.js';
 import leaderboard from './leaderboard.js';
+import notifications from './notifications.js';
 import { snapshotCache } from '../services/snapshotService.js';
 
 const router = Router();
 
 router.use((req, res, next) => {
-    if (req.method !== 'GET') {
+    if (req.method !== 'GET' && req.path !== '/notifications/seen') {
         res.on('finish', () => {
             if (res.statusCode < 400) snapshotCache.invalidate();
         });
@@ -24,5 +25,6 @@ router.use('/events/:eventId/teams', teams);
 router.use('/auth', auth);
 router.use('/matches', matches);
 router.use('/fixtures', fixtures);
+router.use('/notifications', notifications);
 
 export default router;

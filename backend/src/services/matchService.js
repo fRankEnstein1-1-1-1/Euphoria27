@@ -12,6 +12,7 @@ import {
     SIDES,
 } from '../config/constants.js';
 import { advanceLeague } from './leagueService.js';
+import { notifyResult } from './notificationService.js';
 import { awardWin } from './pointsService.js';
 
 export async function findMatch(id, session = null) {
@@ -76,6 +77,7 @@ export async function finishMatch(id, user, { scoreA, scoreB, winnerSide }) {
         });
         await match.save({ session });
         await awardWin(match, session);
+        await notifyResult(match, session);
 
         let nextMatch = null;
 
