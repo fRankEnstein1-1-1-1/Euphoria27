@@ -1038,3 +1038,86 @@ A finished league match awards 2 points to the winning department (see table abo
 
 - Fields: `id`, `type` (`result`, `final`, `announcement`), `title`, `message`, `link`, `createdAt`.
 - `/snapshot` now includes the latest 20 as `notifications`.
+
+
+## 30 December 2026 — Final Backend Testing & Admin Management Coordination
+
+### 1. Backend End-to-End Testing
+- Introduced `scripts/e2eTest.js` to perform end-to-end testing through actual backend API routes.
+- Tests run against a separate MongoDB database (`euphoria_e2e`) to avoid affecting existing development data.
+- Covered the following functionality:
+  - Department creation and retrieval.
+  - Authentication and role-based access restrictions.
+  - Fixture CSV preview and import.
+  - Knockout match scoring and bracket progression.
+  - Scorer assignment and live score updates.
+  - League standings and qualification.
+  - Super 4 progression and final qualification.
+  - Leaderboard point calculations and recalculation.
+  - Snapshot caching and ETag-based 304 responses.
+  - Notifications, unread counts and deletion.
+
+### 2. League Qualification Bug — Resolved
+- Initial E2E testing reported 33/34 passing tests.
+- Identified an issue where Super 4 fixtures were partially populated despite a tie for the final qualifying position.
+- Updated `src/services/leagueService.js` to prevent qualification when teams are tied on wins at the qualification cutoff.
+- Removed score difference as a qualification tiebreaker.
+- Qualification now waits for an explicit resolution rather than automatically favouring a team.
+- Reran the complete E2E test suite after applying the correction.
+
+**Final E2E Test Result: 34/34 PASSED (0 FAILURES).**
+
+- Department management: Passed.
+- Authentication and role-based access: Passed.
+- Fixture import: Passed.
+- Knockout progression and scoring: Passed.
+- League and Super 4 progression: Passed.
+- Leaderboard and point recalculation: Passed.
+- Snapshot caching: Passed.
+- Notifications: Passed.
+
+### 3. Authentication & Role-Based Middleware
+- Confirmed the shared authentication and authorization middleware:
+  - `requireLogin`
+  - `requireRole`
+- Admin routes must use:
+  `router.use(requireLogin, requireRole(ROLES.ADMIN))`
+- Role authorization must use the database-backed user role.
+- Admins inherit scorer permissions through the shared match authorization logic.
+- No separate scoring middleware is required for administrators.
+
+### 4. Admin Management — Tushita's Task
+- Admin management is being implemented separately, covering:
+  - Listing and inspecting user accounts.
+  - Creating scorer accounts.
+  - Switching between viewer and scorer roles.
+  - Resetting passwords.
+  - Permanently deleting user accounts.
+- All account-management endpoints must be restricted to authenticated administrators.
+- Admin account creation and admin role promotion must not be exposed through APIs.
+- Passwords must use the existing hashing and verification implementation.
+- API responses must never expose password hashes or authentication secrets.
+- Implementation must follow existing Zod validation, AppError handling and service/route separation.
+
+### 5. Permanent Account Deletion — Pending Team Decision
+- Permanent deletion must remove the selected user record from MongoDB.
+- The handling of historical references has not yet been finalised.
+- References requiring consideration include:
+  - `scorerId` on matches.
+  - `createdBy` references.
+  - Historical audit/history references such as `history.by`.
+- The preferred direction is to preserve historical attribution and avoid corrupting existing records.
+- A specific reference-retention or snapshot strategy must be agreed upon before implementing deletion.
+- No cascading deletion policy should be assumed without team approval.
+
+### 6. Retired Features & Project Scope
+- The old student registration, captain-registration, Event and Team workflows remain outside the current Euphoria implementation scope.
+- Existing legacy Event/Team code is retained and must not be unnecessarily removed or extended.
+- Current development remains focused on fixtures, matches, scoring, department points, leaderboard, notifications and admin management.
+
+### 7. Pending Verification
+
+- Manually verify Google authentication, password-step authentication and logout.
+- Complete and test Tushita's admin-management implementation.
+- Finalise historical-reference handling for permanent account deletion.
+- Verify the final API request/response documentation for frontend integration.

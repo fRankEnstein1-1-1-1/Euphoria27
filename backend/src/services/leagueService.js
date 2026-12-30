@@ -125,11 +125,7 @@ export function computeStandings(matches) {
     }
 
     return [...table.values()].sort(
-        (a, b) =>
-            b.wins - a.wins ||
-            b.difference - a.difference ||
-            b.scored - a.scored ||
-            a.departmentCode.localeCompare(b.departmentCode),
+        (a, b) => b.wins - a.wins || a.departmentCode.localeCompare(b.departmentCode),
     );
 }
 
@@ -137,9 +133,6 @@ export async function getStandings({ sport, category, stage }) {
     const matches = await Match.find({ sport, category, stage, format: MATCH_FORMAT.LEAGUE });
     return computeStandings(matches);
 }
-
-const isLevel = (a, b) =>
-    a.wins === b.wins && a.difference === b.difference && a.scored === b.scored;
 
 export async function advanceLeague(match, session) {
     const next = NEXT_STAGE[match.stage];
@@ -154,12 +147,9 @@ export async function advanceLeague(match, session) {
     if (current.some((m) => m.status !== MATCH_STATUS.COMPLETED)) return [];
 
     const table = computeStandings(current);
-    let qualified = table.slice(0, next.qualifiers);
-
+    const qualified = table.slice(0, next.qualifiers);
     const firstOut = table[next.qualifiers];
-    if (firstOut) {
-        qualified = qualified.filter((row) => !isLevel(row, firstOut));
-    }
+    if (firstOut && firstOut.wins === qualified.at(-1).wins) return [];
 
     const upcoming = await Match.find(nextFilter).session(session);
 
