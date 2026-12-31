@@ -1280,3 +1280,51 @@ Reran the existing backend E2E suite after integrating the admin-management impl
 | Notifications | Passed |
 
 **Final E2E result: 34/34 passed, 0 failures.**
+
+
+## Update: 31 December 2026 (admin accounts and final testing)
+
+### Added: account management (admin only, base path `/api/v1`)
+
+| Method | Path | What it does | Takes |
+|---|---|---|---|
+| GET | `/admin/users` | List accounts | |
+| GET | `/admin/users/:id` | One account | |
+| POST | `/admin/users/scorers` | Create a scorer (201) | `name`, `email`, `password` |
+| PATCH | `/admin/users/:id/role` | Switch between viewer and scorer | `{ "role": "scorer", "password": "..." }` or `{ "role": "viewer" }` |
+| PATCH | `/admin/users/:id/password` | Reset an admin or scorer password | `password` |
+| DELETE | `/admin/users/:id` | Delete an account (204) | |
+
+- Passwords need 10 to 200 characters.
+- Accounts are returned as `id`, `name`, `email`, `role`, `picture`, `createdAt`, `updatedAt`.
+- To make an existing viewer a scorer, change the role; creating them again returns `DUPLICATE_ENTRY`.
+- A scorer with unfinished matches cannot be deleted. Reassign those matches first.
+- Deleting a scorer keeps their name in the stored score history.
+- Admins cannot delete their own account.
+- Error codes: `NOT_FOUND`, `SAME_ROLE`, `ROLE_CHANGE_FORBIDDEN`, `ROLE_CHANGE_CONFLICT`, `PASSWORD_RESET_NOT_ALLOWED`, `PASSWORD_RESET_CONFLICT`, `SCORER_ASSIGNED`, `ACCOUNT_LINKED`, `ACCOUNT_CHANGED`, `CANNOT_DELETE_SELF`, `DUPLICATE_ENTRY`.
+
+### Changes to earlier notes
+- `/snapshot` includes the latest 20 `notifications`.
+- **Correcting a finished match is dropped for now.** Finished results cannot be edited, so the frontend should ask for confirmation before finishing a match.
+
+### Testing
+`node scripts/finalTest.js`: 52 of 52 end-to-end checks and 11 of 11 test files passed. Google sign-in and the frontend are not covered. Never run tests in production.
+
+### Not built
+- Correcting finished matches (dropped for now)
+- Audit log
+- Draws
+- Email
+
+### Before deploying
+- [ ] Check Google sign-in and passwords by hand, including on a phone
+- [ ] Limit password attempts by account, not by shared IP
+- [ ] Add `"type": "module"` and a `start` script to `package.json`
+- [ ] Remove the `/dev` test routes and set `NODE_ENV=production`
+- [ ] Set `CLIENT_ORIGIN` and settle the cookie/proxy setup
+- [ ] Load test and back up the database
+
+### Waiting on organisers
+- Points values, and whether tie-breakers earn points
+- Fixture sheet columns (current ones are assumed)
+- Whether matches can end in a draw

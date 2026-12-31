@@ -1,7 +1,8 @@
-import {Router} from 'express';
-import {requireLogin, requireRole} from '../middleware/auth.js'
-import {ROLES} from '../config/constants.js'
-import {deleteUser} from '../services/deleteUser.js'
+import { Router } from 'express';
+import { requireLogin, requireRole } from '../middleware/auth.js'
+import { ROLES } from '../config/constants.js'
+import { deleteUser } from '../services/deleteUser.js'
+import { AppError } from '../utils/AppError.js'
 
 import {
     listUsers,
@@ -39,7 +40,10 @@ router.patch('/users/:id/password', async (req, res) => {
     res.json(user);
 });
 
-router.delete('/users/:id', async (req, res)=>{
+router.delete('/users/:id', async (req, res) => {
+    if (req.params.id === req.user.id) {
+        throw new AppError(400, 'CANNOT_DELETE_SELF', 'You cannot delete your own account')
+    }
     await deleteUser(req.params.id)
     res.status(204).send()
 })

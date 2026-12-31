@@ -5,6 +5,7 @@ import app from '../src/app.js';
 import { COOKIE_NAME } from '../src/utils/session.js';
 import { User } from '../src/models/User.js';
 import { WIN_POINTS as W } from '../src/config/points.js';
+import { Match } from '../src/models/Match.js';
 
 const DB_NAME = 'euphoria_e2e';
 let base;
@@ -180,9 +181,78 @@ async function run() {
     const changed = await call('GET', '/snapshot', { headers: { 'If-None-Match': first.etag, 'Cache-Control': 'max-age=0' } });
     check('snapshot refreshes after a change', changed.status === 200 && changed.data.notifications[0].title === 'Hi', changed.status);
     check('admin deletes it', (await call('DELETE', `/notifications/${note.data.id}`, { as: admin })).status === 204);
+
+    console.log('\n--- Admin accounts ---');
+    const password = 'temp-password-123';
+    const details = { name: 'Temp Scorer', email: 'temp.scorer@test.local', password };
+
+    check('viewer cannot list users', (await call('GET', '/admin/users', { as: viewer })).status === 403);
+    check('scorer cannot list users', (await call('GET', '/admin/users', { as: scorer })).status === 403);
+
+    const created = await call('POST', '/admin/users/scorers', { as: admin, body: details });
+    check('admin creates a scorer', created.status === 201, created.data);
+    check('password hash is not returned', !created.data.passwordHash);
+    check('duplicate email is rejected', (await call('POST', '/admin/users/scorers', { as: admin, body: details })).status === 409);
+
+    const tempId = created.data.id;
+    const temp = {
+        cookie: `${COOKIE_NAME}=${jwt.sign({ sub: tempId, pw: true }, process.env.JWT_SECRET, { expiresIn: '1h' })}`,
+    };
+
+    const extra = await call('POST', '/matches', {
+        as: admin,
+        body: {
+            category: 'Arts',
+            sport: 'Chess',
+            startsAt: '2027-01-13T10:00:00+05:30',
+            scorerId: tempId,
+            sideA: { departmentCode: 'CSE' },
+            sideB: { departmentCode: 'IT' },
+        },
+    });
+
+    check('match assigned to new scorer', extra.status === 201, extra.data);
+
+    const score = (as) => call('PATCH', `/matches/${extra.data.id}/score`, {
+        as,
+        body: { scoreA: 1, scoreB: 0 },
+    });
+
+    const remove = (id) => call('DELETE', `/admin/users/${id}`, { as: admin });
+
+    check('new scorer can score', (await score(temp)).status === 200);
+    check('assigned scorer cannot be deleted', (await remove(tempId)).data?.error?.code === 'SCORER_ASSIGNED');
+
+    const setRole = (body) => call('PATCH', `/admin/users/${tempId}/role`, { as: admin, body });
+
+    check('scorer is demoted to viewer', (await setRole({ role: 'viewer' })).status === 200);
+    check('demoted scorer cannot score', (await score(temp)).status === 403);
+    check('viewer is promoted to scorer', (await setRole({ role: 'scorer', password })).status === 200);
+
+    const newPassword = 'another-password-456';
+    const reset = await call('PATCH', `/admin/users/${tempId}/password`, {
+        as: admin,
+        body: { password: newPassword },
+    });
+
+    const stored = await User.findById(tempId).select('+passwordHash');
+    check('password reset works', reset.status === 200 && (await stored.verifyPassword(newPassword)));
+
+    await call('PATCH', `/matches/${extra.data.id}`, { as: admin, body: { scorerId: scorer.id } });
+    check('scorer deleted after reassigning', (await remove(tempId)).status === 204);
+    check('deleted account is signed out', (await score(temp)).status === 401);
+
+    const kept = await Match.findById(extra.data.id);
+    check('score history keeps the name', kept.history[0].bySnapshot?.name === 'Temp Scorer', kept.history);
+
+    await call('POST', `/matches/${extra.data.id}/finish`, { as: scorer, body: { scoreA: 1, scoreB: 0 } });
+    check('scorer of finished matches can be deleted', (await remove(scorer.id)).status === 204);
+    check('old snapshots stay private', (await list('')).every((m) => !m.scorerSnapshot));
+    check('admin cannot delete own account', (await remove(admin.id)).data?.error?.code === 'CANNOT_DELETE_SELF');
 }
 
 let server;
+
 try {
     await mongoose.connect(process.env.MONGO || process.env.MONGODB_URI, { dbName: DB_NAME });
     if (mongoose.connection.name !== DB_NAME) throw new Error('Wrong database, stopping');
