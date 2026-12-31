@@ -7,6 +7,7 @@ import matches from './matches.js';
 import leaderboard from './leaderboard.js';
 import notifications from './notifications.js';
 import { snapshotCache } from '../services/snapshotService.js';
+import admin from './admin.js'
 
 const router = Router();
 
@@ -26,5 +27,6 @@ router.use('/auth', auth);
 router.use('/matches', matches);
 router.use('/fixtures', fixtures);
 router.use('/notifications', notifications);
+router.use('/admin', admin)
 
 export default router;

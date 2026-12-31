@@ -21,6 +21,33 @@ export async function findMatch(id, session = null) {
     return match;
 }
 
+async function lockParticipant(id, session, role){
+    const result = await User.updateOne(
+        {
+            _id: id,
+            isActive: true,
+            role: role ?? {
+                $in: [ROLES.SCORER, ROLES.ADMIN]
+            },
+        },
+        {
+            $inc: {__v: 1},
+        },
+        {
+            session,
+            timestamps: false,
+        }
+    );
+
+    if (!result.matchedCount){
+        throw new AppError(
+            409,
+            'ACCOUNT_CHANGED',
+            'Account changed. Refresh and try'
+        )
+    }
+}
+
 function assertCanScore(match, user) {
     if (user.role !== ROLES.ADMIN && String(match.scorerId) !== user.id) {
         throw new AppError(403, 'FORBIDDEN', 'This match is not assigned to you');
@@ -40,12 +67,15 @@ function applyScore(match, user, scoreA, scoreB) {
 }
 
 export async function updateScore(id, user, { scoreA, scoreB }) {
-    const match = await findMatch(id);
-    assertCanScore(match, user);
-    applyScore(match, user, scoreA, scoreB);
-    match.status = MATCH_STATUS.LIVE;
-    await match.save();
-    return match;
+    return mongoose.connection.transaction(async (session) => {
+        const match = await findMatch(id, session);
+        assertCanScore(match, user);
+        await lockParticipant(user._id, session, user.role);
+        applyScore(match, user, scoreA, scoreB);
+        match.status = MATCH_STATUS.LIVE;
+        await match.save({ session });
+        return match;
+    });
 }
 
 function decideWinner(scoreA, scoreB, chosen) {
@@ -67,6 +97,8 @@ export async function finishMatch(id, user, { scoreA, scoreB, winnerSide }) {
     return mongoose.connection.transaction(async (session) => {
         const match = await findMatch(id, session);
         assertCanScore(match, user);
+
+        await lockParticipant(user._id, session, user.role);
 
         const result = decideWinner(scoreA, scoreB, winnerSide);
         applyScore(match, user, scoreA, scoreB);
@@ -178,6 +210,14 @@ export async function saveMatch(match, { sideA, sideB, scorerId, nextMatchId, ne
         await assertValidLink(match);
     }
 
-    await match.save();
+    if (scorerId) {
+        await mongoose.connection.transaction(async (session) =>{
+            await lockParticipant(scorerId, session)
+            await match.save({ session })
+        })
+    } else {
+        await match.save()
+    }
+
     return match;
 }

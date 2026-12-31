@@ -38,9 +38,24 @@ const sideSchema = new Schema(
     { _id: false, id: false },
 );
 
+const identitySchema = new Schema(
+    {
+        name: { type: String, required: true},
+        role: { type: String, required: true},
+    },
+    { _id: false, id: false}
+)
+
 const historySchema = new Schema(
     {
-        by: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        by: {
+            type: Schema.Types.ObjectId,
+            ref: 'User',
+            required() {
+                return !this.bySnapshot;
+            },
+        },
+        bySnapshot: { type: identitySchema },
         at: { type: Date, default: Date.now },
         scoreA: { type: Number, required: true },
         scoreB: { type: Number, required: true },
@@ -72,6 +87,7 @@ const matchSchema = new Schema(
             default: MATCH_STATUS.SCHEDULED,
         },
         scorerId: { type: Schema.Types.ObjectId, ref: 'User' },
+        scorerSnapshot: { type: identitySchema },
 
         sideA: { type: sideSchema, default: () => ({}) },
         sideB: { type: sideSchema, default: () => ({}) },
@@ -141,5 +157,20 @@ matchSchema.index({ status: 1, startsAt: 1 });
 matchSchema.index({ scorerId: 1 });
 
 matchSchema.plugin(cleanJson);
+
+const serialiseMatch = matchSchema.get('toJSON').transform
+matchSchema.set('toJSON',{
+    ...matchSchema.get('toJSON'),
+    transform(doc, data, options) {
+        serialiseMatch(doc, data, options)
+        delete data.scorerSnapshot;
+
+        for (const entry of data.history ?? []){
+            delete entry.bySnapshot
+        }
+
+        return data
+    }
+})
 
 export const Match = mongoose.model('Match', matchSchema);
