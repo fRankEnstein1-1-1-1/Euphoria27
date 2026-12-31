@@ -1121,3 +1121,162 @@ A finished league match awards 2 points to the winning department (see table abo
 - Complete and test Tushita's admin-management implementation.
 - Finalise historical-reference handling for permanent account deletion.
 - Verify the final API request/response documentation for frontend integration.
+
+## 31 December 2026 — Admin Management & Regression Testing
+
+**Implemented by:** Tushita Prashant Patil  
+**Status:** Implemented, tested and merged into main (PR #1)
+
+### 1. Admin Account Management
+
+Implemented six admin-only account management APIs covering:
+
+- Listing and retrieving individual user accounts.
+- Creating scorer accounts with validated credentials.
+- Changing roles between viewers and scorers.
+- Resetting passwords for administrators and scorers.
+- Permanently deleting accounts while preserving historical attribution.
+
+### 2. API Endpoints
+
+All endpoints use the `/api/v1` base path and require an authenticated admin session.
+
+| Method | Endpoint | Request Body | Success |
+|---|---|---|---|
+| GET | `/admin/users` | None | 200 — List of users sorted by name |
+| GET | `/admin/users/:id` | None | 200 — Individual user |
+| POST | `/admin/users/scorers` | `{ name, email, password }` | 201 — Created scorer |
+| PATCH | `/admin/users/:id/role` | `{ role: "scorer", password }` or `{ role: "viewer" }` | 200 — Updated user |
+| PATCH | `/admin/users/:id/password` | `{ password }` | 200 — Updated user |
+| DELETE | `/admin/users/:id` | None | 204 — No content |
+
+User responses include safe fields only:
+`id`, `name`, `email`, `role`, `picture` (when available), `createdAt` and `updatedAt`.
+
+### 3. Authentication and Authorization
+
+- Reused the existing `requireLogin` and `requireRole(ROLES.ADMIN)` middleware.
+- Role authorization uses the database-backed user role.
+- Reused the existing Google authentication and password verification flow.
+- Passwords are hashed using the existing User model implementation.
+- Password hashes and authentication secrets are excluded from API responses.
+- Strict Zod validation rejects unknown fields and invalid request data.
+- Passwords must contain 10–200 characters and cannot consist entirely of whitespace.
+- Admin creation and promotion to admin are prohibited through the APIs.
+
+### 4. Role Transitions and Password Management
+
+- Viewer to scorer requires an initial password and enables the additional password verification step.
+- Scorer to viewer removes the stored password hash and restores Google-only authentication.
+- Existing viewer sessions cannot bypass password verification after promotion.
+- Password resets are supported for admin and scorer accounts.
+- Viewer password resets and unsupported role transitions are rejected.
+
+### 5. Permanent Account Deletion
+
+Implemented permanent account deletion using MongoDB transactions.
+
+- Permanently removes the selected user record from MongoDB.
+- Preserves the user's name and role at deletion through historical identity snapshots.
+- Stores completed match scorer attribution in `scorerSnapshot`.
+- Stores individual score history attribution in `history[].bySnapshot`.
+- Removes corresponding user references after preserving attribution.
+- Excludes identity snapshots from standard match JSON responses.
+- Blocks deletion of scorers assigned to scheduled or live matches until reassignment.
+- Blocks deletion of accounts referenced by `Event.createdBy` or `Team.registeredBy`.
+- Preserves match results, score history, points ledger entries, notifications and bracket progression.
+- Rolls back changes if any operation within the deletion transaction fails.
+- No soft deletion, account disabling or cascade deletion introduced.
+
+### 6. Match Service Updates
+
+Added transactional safeguards to the existing match service to handle concurrent account deletion and scoring operations.
+
+Updated functions:
+
+- `saveMatch()` — Scorer assignment and reassignment.
+- `updateScore()` — Live score updates and scorer verification.
+- `finishMatch()` — Account verification during match completion.
+- `lockParticipant()` — Coordinates account writes with concurrent deletion operations.
+
+Existing scoring, winner calculation, points allocation, notification and bracket progression workflows were retained.
+
+### 7. Error Handling
+
+Reused the existing AppError implementation and centralized error handler.
+
+| HTTP Status | Error Code | Description |
+|---|---|---|
+| 400 | `INVALID_ID` | Invalid account ID |
+| 400 | `VALIDATION_ERROR` | Invalid request data |
+| 400 | `SAME_ROLE` | Account already has the requested role |
+| 400 | `PASSWORD_RESET_NOT_ALLOWED` | Password reset attempted for an unsupported account |
+| 401 | `NOT_LOGGED_IN` | Authentication required |
+| 403 | `FORBIDDEN` | Insufficient permissions |
+| 403 | `ROLE_CHANGE_FORBIDDEN` | Unsupported account role transition |
+| 404 | `NOT_FOUND` | Account does not exist |
+| 409 | `DUPLICATE_ENTRY` | Email already registered |
+| 409 | `ACCOUNT_LINKED` | Account linked to legacy Event or Team records |
+| 409 | `SCORER_ASSIGNED` | Scorer assigned to an unfinished match |
+| 409 | `ACCOUNT_CHANGED` | Account changed during processing |
+| 409 | `ROLE_CHANGE_CONFLICT` | Concurrent account modification during role change |
+| 409 | `PASSWORD_RESET_CONFLICT` | Concurrent account modification during password reset |
+
+### 8. Files Added and Modified
+
+New files:
+
+- `src/routes/admin.js`
+- `src/services/adminService.js`
+- `src/services/deleteUser.js`
+
+Modified files:
+
+- `src/routes/index.js`
+- `src/models/Match.js`
+- `src/services/matchService.js`
+
+No changes were made to the retired Event/Team registration workflow, dependencies or environment configuration.
+
+### 9. Testing and Verification
+
+Completed unit, database integration, concurrency and regression testing.
+
+Verified:
+
+- Admin authentication and role-based access restrictions.
+- Scorer creation and duplicate email rejection.
+- Password hashing, validation and reset.
+- Viewer/scorer role transitions.
+- Google sign-in and password-step authentication.
+- Session protection following role promotion.
+- Permanent account deletion and subsequent account lookup.
+- Historical identity preservation.
+- Transaction rollback.
+- Concurrent scoring, assignment and account deletion.
+- Scorer reassignment during live matches.
+- Continued scoring after deletion of a previous scorer.
+- Match completion and automatic winner progression.
+- Department points, ledger and notification preservation.
+- Duplicate match completion prevention.
+
+All 10 additional admin-management test scripts passed successfully.
+
+Testing scripts were organized under `backend/scripts/admin-tests/` on the `test/admin-management` branch, with configurable database isolation through `ADMIN_TEST_DB` and a dedicated testing README.
+
+### 10. Backend End-to-End Regression Testing
+
+Reran the existing backend E2E suite after integrating the admin-management implementation.
+
+| Component | Result |
+|---|---|
+| Departments and access control | Passed |
+| Fixture preview and import | Passed |
+| Knockout progression and scoring | Passed |
+| League qualification | Passed |
+| Super 4 and final progression | Passed |
+| Leaderboard and points recalculation | Passed |
+| Snapshot caching and ETag handling | Passed |
+| Notifications | Passed |
+
+**Final E2E result: 34/34 passed, 0 failures.**
